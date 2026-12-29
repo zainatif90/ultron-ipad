@@ -17,6 +17,7 @@
   html, body { touch-action: none; overscroll-behavior: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
   #bar { position: fixed; z-index: 9; left: 0; right: 0; bottom: calc(18px + env(safe-area-inset-bottom)); display: flex; flex-wrap: wrap; gap: 10px; justify-content: center; padding: 0 16px; transition: opacity .8s; }
   #bar.off { opacity: 0; pointer-events: none; }
+  #say { position: fixed; z-index: 8; left: 16px; right: 16px; bottom: calc(136px + env(safe-area-inset-bottom)); text-align: center; font: 16px/1.35 system-ui, sans-serif; color: #ffd9c4; text-shadow: 0 0 8px #000, 0 0 3px #000; pointer-events: none; }
   #bar button { min-height: 44px; padding: 0 18px; border-radius: 22px; border: 1px solid #ff6a4a88; background: #1a0408cc; color: #ffd9c4; font: 16px system-ui, sans-serif; }
   #bar a { display: inline-flex; align-items: center; min-height: 44px; padding: 0 18px; border-radius: 22px; border: 1px solid #ff6a4a88; background: #1a0408cc; color: #ffd9c4; font: 16px system-ui, sans-serif; text-decoration: none; }
   #bar button[hidden] { display: none; }
@@ -30,7 +31,8 @@
 </head>
 <body>
 <div id="stage"><canvas id="c"></canvas></div>
-<div id="bar"><button id="full" hidden>Full screen</button><button id="hear">Dance to music around me</button><button id="song">Play a song</button><input id="pick" type="file" accept="audio/*,.mp3,.m4a,.wav,.aac,.flac" hidden></div>
+<div id="say" role="status"></div>
+<div id="bar"><button id="full" hidden>Full screen</button><button id="hear">Dance to music around me</button><button id="song">Play a song</button><button id="tapbeat">Spotify on this iPad</button><input id="pick" type="file" accept="audio/*,.mp3,.m4a,.wav,.aac,.flac" hidden></div>
 
 <script type="module">
 /*
@@ -1658,6 +1660,7 @@ addEventListener('pointerdown', (e) => {
   if (e.target.closest && e.target.closest('#bar')) return;
   const t = clock.t, back = t - Math.max(mouse.moved, lastEvent) > 12 || F.asleep > 0.3;
   mouse.x = e.clientX; mouse.y = e.clientY; mouse.moved = t; trail.length = 0;      // a finger lands anywhere: no streak from the last spot
+  if (window.SOUND && SOUND.on === 'beat') { tapBeat(performance.now() / 1000); return; }
   if (back) greet(t);
   click(e.clientX, e.clientY);
 });
@@ -1674,6 +1677,7 @@ if (goFull) {
   full.addEventListener('click', async () => { try { await goFull.call(document.documentElement); } catch { full.textContent = 'Full screen is not available here'; } });
   for (const n of ['fullscreenchange', 'webkitfullscreenchange']) document.addEventListener(n, () => { full.hidden = !!(document.fullscreenElement || document.webkitFullscreenElement); });
 }
+if ('serviceWorker' in navigator && navigator.serviceWorker.controller) navigator.serviceWorker.addEventListener('controllerchange', () => { if (!SOUND.on) location.reload(); }, { once: true });
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch(() => {});      // keeps a copy on the iPad
 let awake = null;                                                                                 // the screen stays on while he is open
 async function stayAwake() { if (!navigator.wakeLock || document.hidden || (awake && !awake.released)) return; try { awake = await navigator.wakeLock.request('screen'); } catch {} }
@@ -1909,9 +1913,10 @@ window.livelyAudioListener = (a) => { EAR.data = a; };
 // On the iPad he hears through the microphone, or plays a song from Files. The sound stays on the device: nothing is recorded or sent.
 const SOUND = { on: '', ctx: null, an: null, src: null, stream: null, audio: null, url: '', bins: null, wave: null, out: new Array(128).fill(0), peak: 0, fed: 0, level: 0 };
 window.SOUND = SOUND;
-const hearBtn = document.getElementById('hear'), songBtn = document.getElementById('song'), pick = document.getElementById('pick');
+const hearBtn = document.getElementById('hear'), songBtn = document.getElementById('song'), pick = document.getElementById('pick'), tapBtn = document.getElementById('tapbeat'), say = document.getElementById('say');
 function soundLabels(note) {
   hearBtn.textContent = SOUND.on === 'mic' ? 'Stop listening' : 'Dance to music around me';
+  tapBtn.textContent = SOUND.on === 'beat' ? 'Stop dancing' : 'Spotify on this iPad';
   songBtn.textContent = SOUND.on === 'song' ? 'Stop the song' : 'Play a song';
   if (note) (note.btn).textContent = note.text;
   showBar();
@@ -1932,17 +1937,18 @@ function soundOff() {
   SOUND.on = ''; SOUND.src = SOUND.stream = SOUND.audio = null; SOUND.peak = 0;
 }
 const session = (type) => { try { if (navigator.audioSession) navigator.audioSession.type = type; } catch {} };
-hearBtn.addEventListener('click', async () => {
-  if (SOUND.on === 'mic') { soundOff(); session('auto'); soundLabels(); return; }
+const micLost = () => SOUND.on === 'mic' && (SOUND.ctx.state !== 'running' || SOUND.stream.getAudioTracks()[0].muted || SOUND.stream.getAudioTracks()[0].readyState === 'ended');
+hearBtn.addEventListener('click', () => { if (SOUND.on === 'mic' && !micLost()) { soundOff(); session('auto'); soundLabels(); } else startMic(); });
+async function startMic() {
   soundOff(); session('play-and-record'); soundReady();
   try {
     const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
     soundOff(); SOUND.stream = stream; SOUND.on = 'mic';
     SOUND.src = SOUND.ctx.createMediaStreamSource(stream); SOUND.src.connect(SOUND.an);
-    stream.getAudioTracks()[0].addEventListener('ended', () => { if (SOUND.stream === stream) { soundOff(); soundLabels(); } });
+    
     SOUND.ctx.resume().catch(() => {}); soundLabels();
   } catch { soundOff(); soundLabels({ btn: hearBtn, text: 'Microphone is not allowed' }); }
-});
+}
 songBtn.addEventListener('click', () => { if (SOUND.on === 'song') { soundOff(); soundLabels(); return; } soundReady(); pick.value = ''; pick.click(); });
 pick.addEventListener('change', async () => {
   const f = pick.files[0]; if (!f) return;
@@ -1951,15 +1957,49 @@ pick.addEventListener('change', async () => {
   SOUND.src = SOUND.ctx.createMediaElementSource(a); SOUND.src.connect(SOUND.an); SOUND.an.connect(SOUND.ctx.destination);
   try { await a.play(); soundLabels(); } catch { soundOff(); soundLabels({ btn: songBtn, text: 'This song cannot be played' }); }
 });
-addEventListener('pointerup', () => { if (SOUND.on && SOUND.ctx.state !== 'running') SOUND.ctx.resume().catch(() => {}); });
-function hearNow() {                                             // the same 128 numbers Lively sends on the laptop
+addEventListener('pointerup', (e) => {
+  if (e.target.closest && e.target.closest('#bar')) return;
+  if (micLost()) startMic();
+  else if (SOUND.on === 'song' && SOUND.ctx.state !== 'running') SOUND.ctx.resume().catch(() => {});
+});
+// Music from another app on the same iPad cannot be heard by a web page, so you tap its beat and he keeps it.
+const TAPS = [];
+tapBtn.addEventListener('click', () => {
+  if (SOUND.on === 'beat') { soundOff(); soundLabels(); return; }
+  soundOff(); session('ambient'); TAPS.length = 0; SOUND.on = 'beat'; EAR.period = 0.54; EAR.pend = 0; soundLabels();      // ambient: leaves Spotify playing
+});
+function tapBeat(t) {
+  if (TAPS.length && t - TAPS[TAPS.length - 1] > 2) TAPS.length = 0;
+  TAPS.push(t); if (TAPS.length > 9) TAPS.shift();
+  if (TAPS.length < 4) return;
+  let p = (TAPS[TAPS.length - 1] - TAPS[0]) / (TAPS.length - 1);
+  while (p < 0.3) p *= 2;
+  while (p > 0.85) p /= 2;
+  EAR.period = p; EAR.pend = Math.round(EAR.phase) - EAR.phase;
+}
+let saidAt = 0;
+function tellHow(t) {                                             // one plain line, so you can see what he hears
+  if (t - saidAt < 0.4) return;
+  saidAt = t;
+  const dancing = EAR.vibe > 0.5;
+  const s = SOUND.on === 'mic' ? (micLost() ? 'The iPad paused the microphone. Tap the screen to listen again.' : dancing ? '' : SOUND.level < 0.0003 ? 'Listening, but no sound yet' : EAR.on ? 'Music heard, finding the beat' : 'Too quiet. Turn the music up or move closer.')
+    : SOUND.on === 'beat' ? (TAPS.length >= 4 && t - TAPS[TAPS.length - 1] > 2 ? '' : TAPS.length >= 4 ? 'Got the beat' : 'Tap the screen in time with the song, at least 4 taps') : '';
+  if (say.textContent !== s) say.textContent = s;
+}
+function hearNow(t) {                                             // the same 128 numbers Lively sends on the laptop
   const now = performance.now();
+  tellHow(now / 1000);
+  if (SOUND.on === 'beat') {
+    EAR.got = t; EAR.conf = 1; EAR.sure = true;
+    if (EAR.kick > 0.9) for (let b = 0; b < 16; b++) EAR.bands[b] = Math.max(EAR.bands[b], 0.35 + 0.65 * Math.random());
+    return;
+  }
   if (!SOUND.on || now - SOUND.fed < 30) return;
   SOUND.fed = now;
   SOUND.an.getFloatTimeDomainData(SOUND.wave);
   let e = 0; for (const v of SOUND.wave) e += v * v;
   SOUND.level = Math.sqrt(e / SOUND.wave.length);
-  if (SOUND.level < (SOUND.on === 'mic' ? 0.004 : 0.0005)) { EAR.data = SOUND.out.fill(0); return; }     // a quiet room is not music
+  if (SOUND.level < (SOUND.on === 'mic' ? 0.0001 : 0.0005)) { EAR.data = SOUND.out.fill(0); return; }     // a quiet room is not music
   SOUND.an.getFloatFrequencyData(SOUND.bins);
   let top = 0;
   for (let i = 0; i < 128; i++) { const v = Math.pow(10, SOUND.bins[i + 1] / 20) || 0; SOUND.out[i] = v; if (v > top) top = v; }
@@ -2061,7 +2101,7 @@ function track(t) {
 
 function listen(t, dt, ease) {
   if (EAR.data) {
-    const a = EAR.data; EAR.data = null;
+    const a = EAR.data, d0 = Math.min(0.2, t - EAR.last); EAR.data = null;
     let all = 0, bass = 0;
     for (let i = 0; i < a.length; i++) all += a[i] || 0;
     for (let i = 0; i < 12; i++) bass += (a[i] || 0) / 12;
@@ -2072,7 +2112,9 @@ function listen(t, dt, ease) {
       const level = Math.pow(Math.min(1, v / bandPeak[b]), 1.6);
       EAR.bands[b] = Math.max(level, EAR.bands[b] * 0.7);
     }
-    if (all / a.length > 0.002) EAR.got = t;                      // something is playing
+    const soft = SOUND.on === 'mic' && SOUND.level < 0.004;
+    SOUND.sure = !soft ? 0 : SOUND.sure > 1.5 ? (EAR.conf > 0.2 ? SOUND.sure : 0) : EAR.conf > 0.5 && EAR.R > 0.15 && EAR.hist[0] < t - 6 ? (SOUND.sure || 0) + d0 : 0;      // slow to start, slow to stop
+    if (all / a.length > 0.002 && (!soft || SOUND.sure > 1.5)) EAR.got = t;                      // something is playing
     let onset = 0;
     for (let i = 0; i < 48; i++) { const v = Math.log1p(40 * (a[i] || 0)); onset += Math.max(0, v - EAR.pl[i]); EAR.pl[i] = v; }
     EAR.hist.push(t, onset);
@@ -2099,7 +2141,8 @@ function listen(t, dt, ease) {
     EAR.energy += (Math.min(1, bass / EAR.peak) - EAR.energy) * 0.03;
   }
   EAR.on = t - EAR.got < 1.2 ? EAR.on + dt : 0;
-  if (t - EAR.got > 1.5) { EAR.party = 0.2; EAR.swing = 0; EAR.hist.length = 0; EAR.sure = false; EAR.conf = 0; }          // the next song starts fresh
+  if (t - EAR.got > 1.5 && SOUND.on === 'mic') { EAR.party = 0.2; EAR.swing = 0; }                     // still listening for a soft beat
+  else if (t - EAR.got > 1.5) { EAR.party = 0.2; EAR.swing = 0; EAR.hist.length = 0; EAR.sure = false; EAR.conf = 0; }          // the next song starts fresh
   if (EAR.mood !== null) EAR.party = EAR.mood;
   else if (SOUND.on && EAR.on) EAR.party = Math.max(EAR.party, 0.3 + 0.35 * cl(EAR.conf / 0.5));      // a steady beat makes him dance, no beat makes him sway
   EAR.hype += (smooth(0.3, 0.6, EAR.party) - EAR.hype) * ease(1.5);
@@ -2141,7 +2184,7 @@ update = function (dt) {
   const gap = (Date.now() - lastReal) / 1000; lastReal = Date.now();
   if (gap > 60) { F.lonely = cl(F.lonely + gap / 600); lastEvent = t - 100; }      // the screen was covered: you were gone
 
-  hearNow();
+  hearNow(t);
   listen(t, dt, ease);
   if (EAR.vibe > 0.3) { lastEvent = t; F.tired = F.asleep = F.lonely = F.sad = 0; queue = []; }
   feel(t, dt);

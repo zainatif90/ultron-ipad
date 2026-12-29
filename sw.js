@@ -1,5 +1,5 @@
 // Keeps everything Ultron needs on the device, so he opens without internet.
-const NAME = 'ultron-2';
+const NAME = 'ultron-3';
 const FILES = [
   "./",
   "./index.html",
