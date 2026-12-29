@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <title>Ultron for iPad</title>
-<meta name="claude:search" content="Full-screen animated Ultron hologram for a tablet: a glowing red and amber particle bust in front of holographic fire. He looks around, sleeps, wakes with a greeting, follows a finger and reacts to taps with electric arcs. Works offline once opened.">
+<meta name="claude:search" content="Full-screen animated Ultron hologram for a tablet: a glowing red and amber particle bust in front of holographic fire. He looks around, sleeps, wakes with a greeting, follows a finger and reacts to taps with electric arcs. Dances to music it hears through the microphone or to a song you pick. Works offline once opened.">
 <meta name="theme-color" content="#0d0104">
 <meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><meta name="apple-mobile-web-app-title" content="Ultron">
@@ -30,7 +30,7 @@
 </head>
 <body>
 <div id="stage"><canvas id="c"></canvas></div>
-<div id="bar"><button id="full" hidden>Full screen</button></div>
+<div id="bar"><button id="full" hidden>Full screen</button><button id="hear">Dance to music around me</button><button id="song">Play a song</button><input id="pick" type="file" accept="audio/*,.mp3,.m4a,.wav,.aac,.flac" hidden></div>
 
 <script type="module">
 /*
@@ -1678,7 +1678,7 @@ if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').ca
 let awake = null;                                                                                 // the screen stays on while he is open
 async function stayAwake() { if (!navigator.wakeLock || document.hidden || (awake && !awake.released)) return; try { awake = await navigator.wakeLock.request('screen'); } catch {} }
 document.addEventListener('visibilitychange', stayAwake); addEventListener('pointerup', stayAwake); stayAwake();
-if (navigator.standalone) bar.style.display = 'none';        // opened from its Home Screen icon: nothing but him
+
 
 let lastGlass = 0;
 function drawGlass(t) {
@@ -1905,7 +1905,69 @@ for (const k in head) Object.defineProperty(head[k], 'w', { get: () => headSpeed
 // ------------------------------------------------------------------------------------------------ music: he hears it and moves on the beat
 const EAR = { data: null, got: -9, bass: 0, peak: 0.02, flux: 0, onset: -9, gaps: [], period: 0.5, phase: 0, on: 0, loud: 0, vibe: 0, kick: 0, energy: 0.5, n: 0, style: [1], pick: -9, hold: 2, recent: [], want: 0, pl: new Array(48).fill(0), pend: 0, hist: [], tracked: 0, conf: 0, sure: false, cand: 0, candN: 0, att: '', last: 0, swing: 0, mean: 0, punch: 0, hi: 0, party: 0.2, hype: 0, sent: 0, serene: 0, bands: new Array(16).fill(0), mood: null, title: '' };
 window.EAR = EAR;
-window.livelyAudioListener = (a) => { EAR.data = a; };          // Lively sends the laptop's sound about 30 times a second
+window.livelyAudioListener = (a) => { EAR.data = a; };
+// On the iPad he hears through the microphone, or plays a song from Files. The sound stays on the device: nothing is recorded or sent.
+const SOUND = { on: '', ctx: null, an: null, src: null, stream: null, audio: null, url: '', bins: null, wave: null, out: new Array(128).fill(0), peak: 0, fed: 0, level: 0 };
+window.SOUND = SOUND;
+const hearBtn = document.getElementById('hear'), songBtn = document.getElementById('song'), pick = document.getElementById('pick');
+function soundLabels(note) {
+  hearBtn.textContent = SOUND.on === 'mic' ? 'Stop listening' : 'Dance to music around me';
+  songBtn.textContent = SOUND.on === 'song' ? 'Stop the song' : 'Play a song';
+  if (note) (note.btn).textContent = note.text;
+  showBar();
+}
+function soundReady() {                                          // must run inside a tap, or the iPad keeps the sound off
+  if (!SOUND.ctx) {
+    SOUND.ctx = new (window.AudioContext || window.webkitAudioContext)();
+    SOUND.an = SOUND.ctx.createAnalyser(); SOUND.an.fftSize = 1024; SOUND.an.smoothingTimeConstant = 0;
+    SOUND.bins = new Float32Array(SOUND.an.frequencyBinCount); SOUND.wave = new Float32Array(SOUND.an.fftSize);
+  }
+  SOUND.ctx.resume().catch(() => {});
+}
+function soundOff() {
+  if (SOUND.src) SOUND.src.disconnect();
+  if (SOUND.an) SOUND.an.disconnect();
+  if (SOUND.stream) SOUND.stream.getTracks().forEach((k) => k.stop());
+  if (SOUND.audio) { SOUND.audio.pause(); URL.revokeObjectURL(SOUND.url); }
+  SOUND.on = ''; SOUND.src = SOUND.stream = SOUND.audio = null; SOUND.peak = 0;
+}
+const session = (type) => { try { if (navigator.audioSession) navigator.audioSession.type = type; } catch {} };
+hearBtn.addEventListener('click', async () => {
+  if (SOUND.on === 'mic') { soundOff(); session('auto'); soundLabels(); return; }
+  soundOff(); session('play-and-record'); soundReady();
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+    soundOff(); SOUND.stream = stream; SOUND.on = 'mic';
+    SOUND.src = SOUND.ctx.createMediaStreamSource(stream); SOUND.src.connect(SOUND.an);
+    stream.getAudioTracks()[0].addEventListener('ended', () => { if (SOUND.stream === stream) { soundOff(); soundLabels(); } });
+    SOUND.ctx.resume().catch(() => {}); soundLabels();
+  } catch { soundOff(); soundLabels({ btn: hearBtn, text: 'Microphone is not allowed' }); }
+});
+songBtn.addEventListener('click', () => { if (SOUND.on === 'song') { soundOff(); soundLabels(); return; } soundReady(); pick.value = ''; pick.click(); });
+pick.addEventListener('change', async () => {
+  const f = pick.files[0]; if (!f) return;
+  soundOff(); session('playback'); soundReady();
+  const a = new Audio(); SOUND.url = a.src = URL.createObjectURL(f); a.loop = true; SOUND.audio = a; SOUND.on = 'song';
+  SOUND.src = SOUND.ctx.createMediaElementSource(a); SOUND.src.connect(SOUND.an); SOUND.an.connect(SOUND.ctx.destination);
+  try { await a.play(); soundLabels(); } catch { soundOff(); soundLabels({ btn: songBtn, text: 'This song cannot be played' }); }
+});
+addEventListener('pointerup', () => { if (SOUND.on && SOUND.ctx.state !== 'running') SOUND.ctx.resume().catch(() => {}); });
+function hearNow() {                                             // the same 128 numbers Lively sends on the laptop
+  const now = performance.now();
+  if (!SOUND.on || now - SOUND.fed < 30) return;
+  SOUND.fed = now;
+  SOUND.an.getFloatTimeDomainData(SOUND.wave);
+  let e = 0; for (const v of SOUND.wave) e += v * v;
+  SOUND.level = Math.sqrt(e / SOUND.wave.length);
+  if (SOUND.level < (SOUND.on === 'mic' ? 0.004 : 0.0005)) { EAR.data = SOUND.out.fill(0); return; }     // a quiet room is not music
+  SOUND.an.getFloatFrequencyData(SOUND.bins);
+  let top = 0;
+  for (let i = 0; i < 128; i++) { const v = Math.pow(10, SOUND.bins[i + 1] / 20) || 0; SOUND.out[i] = v; if (v > top) top = v; }
+  SOUND.peak = Math.max(SOUND.peak * 0.998, top, 1e-6);          // loud or soft, he hears it at the same strength
+  for (let i = 0; i < 128; i++) SOUND.out[i] /= SOUND.peak;
+  EAR.data = SOUND.out;
+}
+/* on the laptop: */          // Lively sends the laptop's sound about 30 times a second
 // the song's name decides sad or party (asked from Gemini by the helper on this laptop); the sound is only the fallback
 const MOODS = { sad: 0, calm: 0.1, party: 1 };
 window.livelyCurrentTrack = async (data) => {
@@ -2039,6 +2101,7 @@ function listen(t, dt, ease) {
   EAR.on = t - EAR.got < 1.2 ? EAR.on + dt : 0;
   if (t - EAR.got > 1.5) { EAR.party = 0.2; EAR.swing = 0; EAR.hist.length = 0; EAR.sure = false; EAR.conf = 0; }          // the next song starts fresh
   if (EAR.mood !== null) EAR.party = EAR.mood;
+  else if (SOUND.on && EAR.on) EAR.party = Math.max(EAR.party, 0.3 + 0.35 * cl(EAR.conf / 0.5));      // a steady beat makes him dance, no beat makes him sway
   EAR.hype += (smooth(0.3, 0.6, EAR.party) - EAR.hype) * ease(1.5);
   EAR.serene += ((EAR.mood === MOODS.calm ? 1 : 0) - EAR.serene) * ease(2);          // calm music: peaceful, head up, no party
   EAR.vibe += ((EAR.on > 0.8 ? 1 : 0) - EAR.vibe) * ease(EAR.on > 0.8 ? 2 : 1.2);
@@ -2078,6 +2141,7 @@ update = function (dt) {
   const gap = (Date.now() - lastReal) / 1000; lastReal = Date.now();
   if (gap > 60) { F.lonely = cl(F.lonely + gap / 600); lastEvent = t - 100; }      // the screen was covered: you were gone
 
+  hearNow();
   listen(t, dt, ease);
   if (EAR.vibe > 0.3) { lastEvent = t; F.tired = F.asleep = F.lonely = F.sad = 0; queue = []; }
   feel(t, dt);
